@@ -4,6 +4,7 @@
 // (getUserMedia, getDisplayMedia), devices, permissions, network, battery, CPU pressure, screens and monitors,
 // focus and visibility, memory, script errors, and failed requests to the proctoring service or S3.
 import { describeError, track } from './telemetry';
+import { mediaApiIntegrity, trackIntegrity } from './mediaIntegrity';
 
 const HEARTBEAT_MS = 60_000;
 const SLOW_REQUEST_MS = 5000;
@@ -24,6 +25,7 @@ const trackFacts = (track_: MediaStreamTrack) => {
     size: settings.width ? `${settings.width}x${settings.height}@${Math.round(settings.frameRate ?? 0)}` : undefined,
     surface: settings.displaySurface,
     deviceId: settings.deviceId,
+    ...trackIntegrity(track_),
   };
 };
 
@@ -205,6 +207,11 @@ export const startSystemMonitor = ({ baseUrl }: { baseUrl: string }): void => {
   started = true;
   track('screens', screens());
   track('connection', connection());
+  try {
+    track('media_api_integrity', mediaApiIntegrity()); // before hookMedia wraps them
+  } catch {
+    // no DOM to check in
+  }
   hookMedia();
   hookPermissions();
   hookFetch(baseUrl);
