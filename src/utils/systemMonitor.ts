@@ -81,7 +81,11 @@ const hookMedia = () => {
     media[method] = async (constraints?: any) => {
       try {
         const stream = await original(constraints);
-        watchStream(source, stream);
+        try {
+          watchStream(source, stream);
+        } catch {
+          // the stream is the module's; telemetry never stands in its way
+        }
         return stream;
       } catch (error) {
         track(`${source}_request_failed`, { constraints: constraintFacts(constraints), error: describeError(error) });
@@ -116,7 +120,12 @@ const hookFetch = (baseUrl: string) => {
   if (!original) return;
   const ours = (url: string) => (baseUrl && url.startsWith(baseUrl)) || /\.amazonaws\.com\//.test(url);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === 'string' ? input : (input as any).url ?? String(input);
+    let url = '';
+    try {
+      url = typeof input === 'string' ? input : (input as any).url ?? String(input);
+    } catch {
+      return original(input, init);
+    }
     if (!ours(url) || url.includes('/proctoring/events')) return original(input, init);
     const started_ = Date.now();
     const facts = () => ({ method: init?.method ?? 'GET', path: url.split('?')[0].replace(baseUrl, ''), ms: Date.now() - started_ });

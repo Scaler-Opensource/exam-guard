@@ -63,4 +63,31 @@ describe('track and flush', () => {
     await flush();
     expect(pendingForTests().map((e) => e.name)).toEqual(['diag_device', 'diag_onScreenShareFailure']);
   });
+
+  it('never throws, whatever it is given', () => {
+    const hostile = { get boom() { throw new Error('getter'); } };
+    expect(() => track('weird', hostile)).not.toThrow();
+  });
+
+  it('sends a batch over 60 KB without keepalive, which browsers would refuse', async () => {
+    configureTelemetry({ baseUrl: 'https://proctor.example.com' });
+    const error = { name: 'E', message: 'm'.repeat(300), stack: 's'.repeat(1000) };
+    for (let i = 0; i < 49; i += 1) track(`error_${i}`, { error, note: 'n'.repeat(300) });
+    await flush();
+    const [, request] = fetchMock.mock.calls[0];
+    expect(request.body.length).toBeGreaterThan(60_000);
+    expect(request.keepalive).toBe(false);
+  });
+
+  it('backs off while the endpoint keeps failing', async () => {
+    jest.useFakeTimers();
+    fetchMock.mockResolvedValue({ ok: false, status: 503 });
+    configureTelemetry({ baseUrl: 'https://proctor.example.com' });
+    await flush();
+    jest.advanceTimersByTime(5000);
+    expect(fetchMock).toHaveBeenCalledTimes(1); // the retry waits 10 s, not 5
+    jest.advanceTimersByTime(5000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    jest.useRealTimers();
+  });
 });

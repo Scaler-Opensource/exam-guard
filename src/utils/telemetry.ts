@@ -11,7 +11,9 @@ export interface TelemetryEvent {
 
 const FLUSH_MS = 5000;
 const MAX_QUEUE = 200; // the newest are kept: they are closest to whatever went wrong
-const BATCH = 50; // keepalive requests are capped at 64 KB
+const BATCH = 50;
+const KEEPALIVE_BYTES = 60_000; // browsers refuse keepalive bodies over 64 KB in flight
+const MAX_DELAY_MS = 60_000; // backoff while the endpoint is down or blocked
 const REPEAT_MS = 60_000; // the same event with the same details within a minute is sent once
 const CAPS = { name: 100, message: 300, stack: 1000, text: 300 };
 
@@ -20,6 +22,7 @@ let queue: TelemetryEvent[] = [];
 let seq = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let sending = false;
+let delay = FLUSH_MS;
 const last = new Map<string, { key: string; at: number }>();
 
 const token = (): string | undefined => (window as any).PROCTORING_SESSION_TOKEN || undefined;
@@ -57,10 +60,11 @@ export const details = (value: unknown): Record<string, unknown> => {
 };
 
 const schedule = () => {
-  if (!timer && queue.length) timer = setTimeout(() => { flush(); }, FLUSH_MS);
+  if (!timer && queue.length) timer = setTimeout(() => { flush(); }, delay);
 };
 
 export const flush = async (): Promise<void> => {
+  if (timer) clearTimeout(timer); // a flush on pagehide replaces the pending one
   timer = null;
   if (sending || !queue.length) return;
   const sessionToken = token();
@@ -71,22 +75,35 @@ export const flush = async (): Promise<void> => {
   const events = queue.splice(0, BATCH);
   sending = true;
   try {
+    const body = JSON.stringify({ token: sessionToken, events });
     const response = await fetch(new URL(config.endpoint || 'api/v1/proctoring/events', config.baseUrl).toString(), {
       method: 'POST',
-      keepalive: true,
+      keepalive: body.length < KEEPALIVE_BYTES,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: sessionToken, events }),
+      body,
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    delay = FLUSH_MS;
   } catch {
     queue = [...events, ...queue].slice(-MAX_QUEUE); // retried on the next flush
+    delay = Math.min(delay * 2, MAX_DELAY_MS);
   } finally {
     sending = false;
     schedule();
   }
 };
 
+// Never throws: it runs inside the SDK's callbacks and the browser's event handlers, and a telemetry fault must not
+// reach the test.
 export const track = (name: string, value?: unknown): void => {
+  try {
+    record(name, value);
+  } catch {
+    // dropped
+  }
+};
+
+const record = (name: string, value?: unknown): void => {
   const data = details(value);
   const key = JSON.stringify(data);
   const now = Date.now();
@@ -125,6 +142,7 @@ export const resetTelemetryForTests = (): void => {
   queue = [];
   seq = 0;
   sending = false;
+  delay = FLUSH_MS;
   last.clear();
   if (timer) clearTimeout(timer);
   timer = null;
