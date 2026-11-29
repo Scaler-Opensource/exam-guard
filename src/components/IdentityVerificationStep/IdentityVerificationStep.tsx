@@ -82,6 +82,10 @@ const IdentityVerificationStep = () => {
   useEffect(() => {
     if (failure) track('identity_failure', failure);
   }, [failure]);
+  // Every identity state the service reports (pending, verified, failed, blocked, liveness, attempts left).
+  useEffect(() => {
+    if (status) track('identity_status', status);
+  }, [status]);
   const [busy, setBusy] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -249,6 +253,7 @@ const IdentityVerificationStep = () => {
   }
 
   const handleLivenessDone = useCallback((outcome: LivenessOutcome) => {
+    track('identity_liveness', outcome);
     setLiveness(null);
     if (outcome.type === 'error') {
       setError(errorText(outcome.code, outcome.message));
