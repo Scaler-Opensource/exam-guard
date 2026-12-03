@@ -24,6 +24,7 @@ import PositionGuideModal from './PositionGuideModal';
 import CheckOrientationModal from './CheckOrientationModal';
 
 import styles from './MobileCameraStep.module.scss';
+import { track } from '@/utils/telemetry';
 
 function downloadImageAndConvertToFile(imageUrl, filename) {
   return new Promise((resolve, reject) => {
@@ -91,18 +92,19 @@ function Orientation({
         if (success) {
           setPositionCheckResult(result?.setup_validations || []);
         } else {
-          throw new Error('Validation failed');
+          throw new Error(result?.message || 'the server could not check the photo');
         }
         if (result?.is_valid) {
           setRealTimeCheckPassed(true);
         }
       } else {
-        throw new Error('Validation failed');
+        throw new Error(`the check request failed (${response?.error?.status ?? 'no response'})`);
       }
     } catch (error) {
       // Increment attempt counter
       setValidationAttempts((prev) => prev + 1);
-      toast.error('Validation failed. Please try again');
+      track('orientation_check_failed', error);
+      toast.error(`Couldn't check your phone's position: ${error?.message || 'unknown error'}. Please try again`);
 
       // If we've reached 3 attempts, automatically pass the check
       if (validationAttempts >= 2) { // Using 2 since we already incremented above

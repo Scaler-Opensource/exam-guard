@@ -32,6 +32,8 @@ import PositioningModal from './PositioningModal';
 import {
   CameraFrame, CheckRows, FixBox, HelpLine, IdentityCard, IdlePanel, IllustrationPanel, InfoRow, PanelHeading, Split, TwoColumns,
 } from './IdentityCard';
+import { cameraErrorMessage } from '@/utils/cameraError';
+import { track } from '@/utils/telemetry';
 
 const STEP: WorkflowStepKey = 'identityVerification';
 const SUB_STEP = 'identityCapture';
@@ -77,6 +79,13 @@ const IdentityVerificationStep = () => {
   const [error, setError] = useState('');
   // The last failure on this device (camera, upload, request, liveness), for the candidate to download for support.
   const [failure, setFailure] = useState<IdentityFailure | null>(null);
+  useEffect(() => {
+    if (failure) track('identity_failure', failure);
+  }, [failure]);
+  // Every identity state the service reports (pending, verified, failed, blocked, liveness, attempts left).
+  useEffect(() => {
+    if (status) track('identity_status', status);
+  }, [status]);
   const [busy, setBusy] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -182,7 +191,7 @@ const IdentityVerificationStep = () => {
       })
       .catch((err) => {
         if (cancelled) return;
-        setError('We could not access your camera. Allow camera access and try again.');
+        setError(cameraErrorMessage(err));
         setFailure({ stage: 'camera', code: err?.name || 'camera_error', detail: parseErrorDetail(err), at: new Date() });
       });
     return () => {
@@ -244,6 +253,7 @@ const IdentityVerificationStep = () => {
   }
 
   const handleLivenessDone = useCallback((outcome: LivenessOutcome) => {
+    track('identity_liveness', outcome);
     setLiveness(null);
     if (outcome.type === 'error') {
       setError(errorText(outcome.code, outcome.message));
