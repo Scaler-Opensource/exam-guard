@@ -6,6 +6,8 @@ import {
   setSubStepError,
 } from '@/store/features/workflowSlice';
 import { selectProctor } from '@/store/features/assessmentInfoSlice';
+import { cameraErrorMessage, cameraPermission } from '@/utils/cameraError';
+import { track } from '@/utils/telemetry';
 
 // 640x480, not a smaller preview size: the proctoring snapshot stream is opened while this one is live and,
 // on many devices, inherits its capture size for the whole test, and the identity selfie then comes out at
@@ -73,7 +75,7 @@ const WebcamVideo = memo(({ isVisible, onStreamReady }: {
 WebcamVideo.displayName = 'WebcamVideo';
 
 // Memoized error component
-const CameraError = memo(({ onClick }: { onClick: () => void }) => (
+const CameraError = memo(({ message, onClick }: { message: string; onClick: () => void }) => (
   <div
     className='flex flex-col items-center gap-4 p-6 text-center cursor-pointer'
     onClick={onClick}
@@ -81,7 +83,7 @@ const CameraError = memo(({ onClick }: { onClick: () => void }) => (
     <Camera className='w-16 h-16 text-red-400' strokeWidth={1.5} />
     <div className='space-y-2'>
       <p className='text-red-600 font-medium'>
-        Camera access is blocked. Follow the steps below to fix it.
+        {message}
       </p>
     </div>
   </div>
@@ -121,16 +123,6 @@ export default function CameraSelector() {
     try {
       cleanup(); // Clean up previous stream
 
-      // First check if we have permissions
-      let hasPermission = false;
-      try {
-        const permissionStatus = await navigator.permissions.query({ name: 'camera' as PermissionName });
-        hasPermission = permissionStatus.state === 'granted';
-      } catch (e) {
-        // Firefox doesn't support permission query for camera, will handle in getUserMedia
-        console.log('Permission query not supported, proceeding with getUserMedia');
-      }
-
       // Get camera with optimized constraints
       const stream = await navigator.mediaDevices.getUserMedia({
         ...LOW_QUALITY_CONSTRAINTS,
@@ -144,6 +136,7 @@ export default function CameraSelector() {
       
       const availableCameras = await proctor?.getWebcamDevices();
 
+      track('cameras', { count: availableCameras?.length ?? 0, labels: availableCameras?.map((camera: { label: string }) => camera.label) });
       if (availableCameras?.length) {
         setCameras(availableCameras);
         if (!selectedCamera) {
@@ -161,16 +154,9 @@ export default function CameraSelector() {
 
     } catch (error: any) {
       console.error('Camera initialization error:', error);
-      let errorMessage = 'Camera permission denied';
-      
-      // Provide more specific error messages
-      if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
-        errorMessage = 'Camera access was denied. Please allow camera access in your browser settings.';
-      } else if (error.name === 'NotFoundError') {
-        errorMessage = 'No camera device found. Please connect a camera and try again.';
-      } else if (error.name === 'NotReadableError') {
-        errorMessage = 'Camera is in use by another application. Please close other apps using the camera.';
-      }
+      const permission = await cameraPermission();
+      const errorMessage = cameraErrorMessage(error, permission);
+      track('camera_error', { error, permission, selectedCamera, shown: errorMessage });
 
       dispatch(
         setSubStepError({
@@ -224,7 +210,7 @@ export default function CameraSelector() {
       <div className='overflow-hidden shadow-lg bg-white w-full pb-6 space-y-6 rounded-2xl'>
         <div className='aspect-video bg-gray-100 rounded-lg flex items-center justify-center'>
           {cameraState.status === 'error' && (
-            <CameraError onClick={initializeCamera} />
+            <CameraError message={cameraState.error || cameraErrorMessage(null)} onClick={initializeCamera} />
           )}
           <WebcamVideo 
             isVisible={cameraState.status === 'completed'} 

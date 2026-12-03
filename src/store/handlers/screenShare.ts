@@ -27,7 +27,7 @@ export default class ScreenShareHandlers {
   handleScreenShareFailure = (errorCode: string) => {
     const errorMessage =
       ERROR_MESSAGES[errorCode as keyof typeof ERROR_MESSAGES] ||
-      'Screen share validation failed. Please try again.';
+      `Screen share could not start (${errorCode || 'unknown error'}). Please try again.`;
 
     this.dispatch(setActiveStep('screenShare'));
     this.dispatch(

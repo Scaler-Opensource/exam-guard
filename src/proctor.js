@@ -63,6 +63,8 @@ import { reportCameraChange } from './services/identityVerificationService';
 import { cameraSignals } from './utils/cameraIntegrity';
 import CompatibilityWorker from './workers/compatibility.worker';
 import NetworkWorker from './workers/network.worker';
+import { configureTelemetry, track } from './utils/telemetry';
+import { startSystemMonitor } from './utils/systemMonitor';
 
 // Consecutive network readings (networkConfig.interval apart) needed to switch capture rates.
 const SLOW_NETWORK_READINGS = 3;
@@ -326,6 +328,17 @@ export default class Proctor {
         callbacks.onCompatibilityCheckFail || (() => { }),
       onNetworkUpdate: callbacks.onNetworkUpdate || (() => { }),
     };
+    configureTelemetry({ baseUrl: this.baseUrl, endpoint: this.compatibilityCheckConfig.endpoint });
+    startSystemMonitor({ baseUrl: this.baseUrl });
+    // Every callback is recorded so a failure can be traced; the frequent successes are left out.
+    const routine = ['onSnapshotSuccess', 'onScreenshotSuccess', 'onCompatibilityCheckSuccess', 'onNetworkUpdate'];
+    Object.keys(this.callbacks).filter((name) => !routine.includes(name)).forEach((name) => {
+      const callback = this.callbacks[name];
+      this.callbacks[name] = (...args) => {
+        track(name, args[0]);
+        return callback(...args);
+      };
+    });
     this.violationEvents = [];
     this.recordedViolationEvents = []; // Store events for batch sending
     this.failedCompatibilityChecks = false; // To track if checks have failed
@@ -569,6 +582,9 @@ export default class Proctor {
       closeModal(true);
     }
 
+    const slow = Boolean(isBadReading);
+    if (slow !== this.lastReadingBad) track('network_quality', { slow, metric });
+    this.lastReadingBad = slow;
     this.updateSlowNetworkCapture(Boolean(isBadReading));
   }
 
@@ -972,12 +988,12 @@ export default class Proctor {
     }
   }
 
-  handleScreenshotFailure() {
-    this.callbacks.onScreenshotFailure();
+  handleScreenshotFailure(failure) {
+    this.callbacks.onScreenshotFailure(failure);
   }
 
-  handleSnapshotFailure() {
-    this.callbacks.onSnapshotFailure();
+  handleSnapshotFailure(failure) {
+    this.callbacks.onSnapshotFailure(failure);
   }
 
   handleFullScreenDisabled() {
