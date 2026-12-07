@@ -1,7 +1,7 @@
 import webcamHtml from '../templates/webcam.html';
 import resizeImage from './image';
 import { getIndexDbBufferInstance } from './indexDbBuffer';
-import { isOnDevice } from './webcamStream';
+import { isOnDevice, isPlayingLiveFeed } from './webcamStream';
 
 // Track active stream globally
 let activeStream = null;
@@ -194,6 +194,16 @@ export function detectWebcam({
   if (activeStream) {
     const videoElement = getVideoElement();
     if (videoElement) {
+      if (isPlayingLiveFeed(videoElement)) {
+        checkForBlackFrame(
+          videoElement,
+          activeStream,
+          blackPixelThreshold,
+          onWebcamEnabled,
+          onWebcamDisabled,
+        );
+        return;
+      }
       videoElement.srcObject = activeStream;
       videoElement.onloadedmetadata = () => {
         videoElement.play();
